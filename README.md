@@ -3,7 +3,7 @@
 مشغل فيديو.
 
 - الباكدج: `com.sam.videoplayer`
-- الإصدار: 1.32 (versionCode 33)
+- الإصدار: 1.36 (versionCode 37)
 
 ## نوع الريبو
 
