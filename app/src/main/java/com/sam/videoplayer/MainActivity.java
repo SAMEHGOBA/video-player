@@ -71,6 +71,11 @@ public class MainActivity extends Activity {
         // v1.13: any startup failure shows a real screen with a report button instead of
         // the app silently vanishing right after launch (Sam's launcher icon instant-exit)
         try {
+        // v1.41: the lock comes before anything else is built, and never builds the app behind it
+        if (AppLock.shouldLock(this)) {
+            AppLock.gate(this);
+            return;
+        }
         Diag.crumb(this, "main.onCreate.start");
         getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 

@@ -163,6 +163,10 @@ public class SettingsActivity extends Activity {
         section("التحديث");
         updateRow();
 
+        // v1.41: the app lock
+        section("قفل البرنامج");
+        lockCard();
+
         // v1.35: the private album
         section("الألبوم الخاص");
         TextView vaultBtn = label("افتح الألبوم الخاص", 15, Color.WHITE);
@@ -311,6 +315,54 @@ public class SettingsActivity extends Activity {
         });
         row.addView(sw);
         c.addView(row);
+    }
+
+    /** v1.41: a PIN, and a fingerprint where the phone has one. */
+    private void lockCard() {
+        LinearLayout c = card();
+        final boolean on = AppLock.enabled(this);
+        c.addView(label("قفل البرنامج برقم سري", 16, Color.WHITE));
+        TextView sub = label(on
+                ? "البرنامج بيسأل الرقم السري لما يتفتح. البصمة بتشتغل كاختصار لو التليفون فيه بصمة مسجّلة."
+                : "لو فعّلته، البرنامج هيطلب رقم سري من ٤ لـ٦ أرقام كل مرة يتفتح. لو نسيت الرقم مفيش استعادة — الحل الوحيد مسح بيانات التطبيق.",
+                12, Color.parseColor("#8A90A0"));
+        sub.setPadding(0, Util.dp(this, 3), 0, Util.dp(this, 8));
+        c.addView(sub);
+
+        TextView btn = label(on ? "اقفل البرنامج (مفعّل) — دوس للإلغاء" : "فعّل القفل", 15, Color.WHITE);
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(Util.dp(this, 12), Util.dp(this, 12), Util.dp(this, 12), Util.dp(this, 12));
+        btn.setBackground(Util.round(on ? Color.parseColor("#166534") : Color.parseColor("#262A33"), Util.dp(this, 12)));
+        btn.setOnClickListener(v -> {
+            if (AppLock.enabled(this)) {
+                new AlertDialog.Builder(this)
+                        .setTitle("تفتح البرنامج من غير رقم سري؟")
+                        .setMessage("القفل هيتشال، والرقم السري هيتنسي. تقدر تفعّله تاني في أي وقت.")
+                        .setPositiveButton("شيل القفل", (d, w) -> {
+                            AppLock.setEnabled(this, false);
+                            AppLock.relock();
+                            Toast.makeText(this, "القفل اتشال", Toast.LENGTH_SHORT).show();
+                            recreate();
+                        })
+                        .setNegativeButton("إلغاء", null).show();
+            } else {
+                LockActivity.setup(this);
+            }
+        });
+        c.addView(btn);
+
+        if (on) {
+            TextView chg = label("تغيير الرقم السري", 14, Util.TEAL);
+            chg.setPadding(0, Util.dp(this, 10), 0, 0);
+            chg.setOnClickListener(v -> LockActivity.setup(this));
+            c.addView(chg);
+        }
+        TextView fp = label(AppLock.fingerprintReady(this)
+                ? "البصمة: متاحة على التليفون ده وهتشتغل كاختصار مع الرقم السري."
+                : "البصمة: مش متاحة على التليفون ده (أو مفيش بصمة مسجّلة) — الرقم السري هو الطريق.",
+                11, Color.parseColor("#8A90A0"));
+        fp.setPadding(0, Util.dp(this, 8), 0, 0);
+        c.addView(fp);
     }
 
     /** v1.40: 5 / 10 / 15 seconds (and 20 if it is already his choice), stored as seconds. */

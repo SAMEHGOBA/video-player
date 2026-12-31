@@ -155,6 +155,11 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        // v1.41: a video opened from outside the app has to pass the lock too
+        if (AppLock.shouldLock(this)) {
+            AppLock.gate(this);
+            return;
+        }
         Diag.crumb(this, "player.onCreate.start");
         sleep = SleepTimer.get(this); // v1.29: one timer for the whole app
         // v1.31: one-time reset - if the backup screen was left on "stretch", put it back to fit
