@@ -264,6 +264,7 @@ public class PlayerActivity extends Activity {
         playerView.setPlayer(player);
         playerView.setUseController(false);
         applyResize(false); // v1.23: the saved picture size follows him from video to video
+        syncPipParams(); // v1.36: register the auto-enter state with the system
         for (Uri u : items) player.addMediaItem(MediaItem.fromUri(u));
         int startIdx = Math.max(0, Math.min(index, items.size() - 1));
         player.seekTo(startIdx, savedPos(startIdx));
@@ -438,6 +439,7 @@ public class PlayerActivity extends Activity {
     boolean testShouldUseVlc(Uri u) { return shouldUseVlc(u); }
     void testSetPerFileVlc(Uri u, boolean on) { setPerFileVlc(u, on); }
     boolean testPlayerReleased() { return player == null; }
+    int testCurrentIndex() { return player == null ? -1 : player.getCurrentMediaItemIndex(); } // v1.37
     /** v1.23: what the ✕ on the small window must do. */
     void testClosePip() { onPipWindowClosed(); }
     LinearLayout testTopBar() { return topBar; }
@@ -557,12 +559,13 @@ public class PlayerActivity extends Activity {
             @Override public boolean onDown(MotionEvent e) { return true; }
             @Override public void onLongPress(MotionEvent e) {
                 if (speedHold || player == null) return;
-                if (e.getX() > playerView.getWidth() / 2f) {
-                    speedHold = true;
-                    prevSpeed = player.getPlaybackParameters().speed;
-                    player.setPlaybackParameters(new PlaybackParameters(2f));
-                    showIndicator("⏩ سرعة 2X طول ما إيدك على الشاشة");
-                }
+                // v1.36: anywhere on the picture, not the right half only, and a short buzz so the
+                // speed change is felt without looking at the screen
+                speedHold = true;
+                prevSpeed = player.getPlaybackParameters().speed;
+                player.setPlaybackParameters(new PlaybackParameters(2f));
+                buzz();
+                showIndicator("⏩ سرعة 2X طول ما إيدك على الشاشة");
             }
             @Override public boolean onSingleTapConfirmed(MotionEvent e) { setControlsVisible(!controlsShown); return true; }
             @Override public boolean onDoubleTap(MotionEvent e) {
@@ -1441,11 +1444,13 @@ public class PlayerActivity extends Activity {
                     else if (sleep.kind() == SleepTimer.END_OF_VIDEO && dur > 0 && pos >= dur - 400) sleep.fireNow("الفيديو خلص");
                     if (++sleepUiCnt % 4 == 0) refreshSleepUi();
                 }
-                // v1.31: the file reached its end - ask instead of jumping to the next one
+                // v1.38: the file reached its end - the next one starts by itself. No question, in
+                // the full screen and in the small window alike. Sam asked for exactly this: the
+                // prompt itself was the thing he was complaining about.
                 if (dur > 0 && pos >= dur - 350 && !player.isPlaying() && !endPromptShown
                         && (sleep == null || !sleep.armed())) {
                     endPromptShown = true;
-                    showNativeEndPrompt(dur, pos);
+                    advanceAtEnd();
                 }
                 if (++saveCnt % 20 == 0 && player.isPlaying()) savePos();
                 if (!dragging && dur > 0) {
@@ -1695,6 +1700,7 @@ public class PlayerActivity extends Activity {
     private void setupBottomControls() {
         player.addListener(new Player.Listener() {
             @Override public void onIsPlayingChanged(boolean playing) {
+                syncPipParams();
                 playBtn.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
                 if (playing && controlsShown) setControlsVisible(true);
                 refreshPipActions();
@@ -1928,7 +1934,8 @@ public class PlayerActivity extends Activity {
     private PictureInPictureParams buildPipParams() {
         PictureInPictureParams.Builder b = new PictureInPictureParams.Builder()
                 .setAspectRatio(new Rational(Math.round(pipRatio() * 1000), 1000));
-        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(player != null && player.isPlaying() && !bgOn);
+        // v1.36: auto-enter only while a video is actually playing, and only if he left the toggle on.
+        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(pipAutoWanted());
         if (Build.VERSION.SDK_INT >= 26) {
             ArrayList<RemoteAction> acts = new ArrayList<>();
             int max = getMaxNumPictureInPictureActions();
@@ -1968,11 +1975,39 @@ public class PlayerActivity extends Activity {
         else registerReceiver(pipReceiver, f);
     }
 
+    /** v1.36: true when leaving the app should leave the video floating. Never while paused. */
+    boolean pipAutoWanted() {
+        return Prefs.bool(this, "pip_auto", true) && player != null && player.isPlaying() && !bgOn;
+    }
+
+    /** v1.36: the params have to be registered on the activity, or the system never auto-enters.
+     *  Before this they were only built when the small-window button was pressed, which is why
+     *  nothing happened on Android 12 and newer. */
+    void syncPipParams() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        try { setPictureInPictureParams(buildPipParams()); } catch (Throwable ignored) {}
+    }
+
     @Override
     public void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (Build.VERSION.SDK_INT < 31 && Build.VERSION.SDK_INT >= 26 && player != null && player.isPlaying() && !bgOn) {
+        syncPipParams();
+        if (Build.VERSION.SDK_INT >= 26 && Build.VERSION.SDK_INT < 31 && pipAutoWanted()) {
             try { setControlsVisible(false); enterPictureInPictureMode(buildPipParams()); } catch (Exception ignored) {}
+        }
+    }
+
+    /** v1.36: a short vibration so a held gesture is felt, not just seen. */
+    private void buzz() {
+        try {
+            android.os.Vibrator v = (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (v == null || !v.hasVibrator()) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                v.vibrate(android.os.VibrationEffect.createOneShot(30, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                v.vibrate(30);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -1984,8 +2019,11 @@ public class PlayerActivity extends Activity {
         } catch (Exception e) { Toast.makeText(this, "النافذة الصغيرة مش متاحة، فعّلها من إعدادات التطبيق في أندرويد", Toast.LENGTH_LONG).show(); }
     }
 
+    /** v1.35: the same list as the competitor, 0.25x to 8x. */
+    static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 6f, 8f};
+
     private void speedDialog() {
-        final float[] v = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f};
+        final float[] v = SPEEDS;
         String[] n = new String[v.length];
         int sel = 3;
         for (int i = 0; i < v.length; i++) { n[i] = String.format(Locale.US, "%.2fx", v[i]); if (Math.abs(v[i] - player.getPlaybackParameters().speed) < 0.01f) sel = i; }
@@ -2785,24 +2823,33 @@ public class PlayerActivity extends Activity {
         b.show();
     }
 
-    /** v1.31: end of file on the built-in engine - offer the next one instead of starting it. */
-    private void showNativeEndPrompt(long dur, long pos) {
-        Diag.session(this, "engine=native end pos=" + pos + " dur=" + dur
-                + " scale=" + Prefs.integer(this, "resize_mode", 0) + " sw=false");
+    /** v1.38: are we the small floating window right now? */
+    boolean inPipNow() {
+        try {
+            return Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * v1.38: the end of a file. The next one starts immediately, in the full screen and in the small
+     * window alike, with no prompt. The only case that does not advance is the last file in the list.
+     */
+    void advanceAtEnd() {
+        if (player == null) return;
         int next = player.getCurrentMediaItemIndex() + 1;
         if (next >= items.size()) {
+            Diag.session(this, "engine=native end pos=" + player.getCurrentPosition()
+                    + " dur=" + player.getDuration() + " next=none pip=" + inPipNow());
             showIndicator("الفيديو خلص");
             return;
         }
-        Vid v = Util.describe(this, items.get(next));
-        Ui.dialog(this).setTitle("خلص — الفيديو اللي بعده؟")
-                .setMessage(v.name == null ? "" : v.name)
-                .setPositiveButton("اللي بعده", (d, w) -> {
-                    endPromptShown = false;
-                    player.seekToNextMediaItem();
-                    player.play();
-                })
-                .setNegativeButton("قفل", null).show();
+        Diag.session(this, "engine=native advance pos=" + player.getCurrentPosition()
+                + " dur=" + player.getDuration() + " next=" + next + " pip=" + inPipNow());
+        endPromptShown = false;
+        player.seekToNextMediaItem();
+        player.play();
     }
 
     // ================================================================ v1.30 Arabic subtitles

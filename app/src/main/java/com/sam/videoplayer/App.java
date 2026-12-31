@@ -96,6 +96,7 @@ public class App extends Application {
         if (k.equals("groq_key")) return "s"; // v1.30 translation key (value never logged)
         if (k.equals("vlc_sw_decode")) return "b"; // v1.31 software decoding preference
         if (k.equals("scale_fit_reset_v131")) return "b"; // v1.31 one-time picture-size reset
+        if (k.equals("pip_auto")) return "b"; // v1.36 floating window on leaving the app
         if (k.startsWith("vlcfile_")) return "b"; // v1.26 per-file engine choice
         if (k.equals("picker_show_hidden")) return "b";
         if (k.equals("excluded_dirs")) return "ss";

@@ -1,9 +1,11 @@
 package com.sam.videoplayer;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.content.SharedPreferences;
+import java.io.File;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.util.TypedValue;
@@ -80,9 +82,12 @@ public class SettingsActivity extends Activity {
         toggle("فك ترميز الفيديو البرمجي (تجريبي)", "يفك الفيديو بالبروسيسور لما الموبايل ميعرفش الكودك. ممكن يبطّأ أو يهنج على ملفات كبيرة. سايبه مقفول.", "ffmpeg_video", false);
         toggle("محرك VLC للصيغ الصعبة", "لو المحرك الداخلي مقدرش يفتح الملف (WMV, RMVB, MXF...) يفتحه تلقائي بمحرك VLC", "use_vlc", true);
         // v1.31: force CPU decoding so codecs with no hardware support still open
+        toggle("نافذة عائمة لما أخرج", "لو خرجت من التطبيق والفيديو شغال، بيكمل في نافذة صغيرة فوق الشاشة. لو الفيديو واقف مش بتظهر. اقفلها لو ضايقتك.", "pip_auto", true); // v1.36
         toggle("فك الترميز بالبرمجيات دايمًا", "بيفتح أي كوديك مهما كان غريب، لأن التفكيك بيبقى على المعالج مش على هاردوير الموبايل. أبطأ، وملفات 4K في كوديك غريب ممكن تتقطّع. لو مقفول، التطبيق بيجرب الهاردوير الأول وبعدين البرمجيات لو فشل.", "vlc_sw_decode", false);
         toggle("شغّل كل الفيديوهات بمحرك VLC", "يفتح كل حاجة بمحرك VLC بدل المحرك الداخلي", "vlc_all", false);
         toggle("أقصى دعم للصيغ والكودكات", "يفضّل فك الترميز البرمجي (FFmpeg) على فك الترميز اللي في الموبايل. لو مقفول، FFmpeg يشتغل بس لما الموبايل مقدرش يفك الكودك. يتطبق من الفيديو الجاي.", "max_formats", true);
+        // v1.40: the skip step, in Settings where he looked for it
+        seekStepCard();
         section("القايمة الرئيسية");
         toggle("عرض الفيديوهات في مجلدات", "مقفول = كل الفيديوهات في قايمة واحدة", "folder_view", true);
         section("المجلدات المستبعدة");
@@ -154,6 +159,27 @@ public class SettingsActivity extends Activity {
             catch (Exception ignored) { }
         });
         lc.addView(lk);
+        // v1.40: an update check he can run himself, so the feature is findable and says what it found
+        section("التحديث");
+        updateRow();
+
+        // v1.35: the private album
+        section("الألبوم الخاص");
+        TextView vaultBtn = label("افتح الألبوم الخاص", 15, Color.WHITE);
+        vaultBtn.setGravity(Gravity.CENTER);
+        vaultBtn.setPadding(Util.dp(this, 14), Util.dp(this, 14), Util.dp(this, 14), Util.dp(this, 14));
+        vaultBtn.setBackground(Util.round(Color.parseColor("#0F766E"), Util.dp(this, 14)));
+        vaultBtn.setOnClickListener(v -> {
+            try { startActivity(new Intent(this, VaultActivity.class)); }
+            catch (Throwable e) { Toast.makeText(this, "مقدرتش أفتح الألبوم", Toast.LENGTH_SHORT).show(); }
+        });
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vlp.bottomMargin = Util.dp(this, 10);
+        col.addView(vaultBtn, vlp);
+
+        // v1.34: the full copy Sam asked for - the app, the settings, and where he stopped in each video
+        section("النسخة الكاملة");
+        fullCopyBtn();
         section("نسخة احتياطية من الإعدادات");
         backupBtn("حفظ الإعدادات في ملف", 91);
         backupBtn("استرجاع الإعدادات من ملف", 92);
@@ -287,6 +313,77 @@ public class SettingsActivity extends Activity {
         c.addView(row);
     }
 
+    /** v1.40: 5 / 10 / 15 seconds (and 20 if it is already his choice), stored as seconds. */
+    private static final int[] SEEK_SECONDS = {5, 10, 15, 20};
+
+    private void seekStepCard() {
+        LinearLayout c = card();
+        c.addView(label("خطوة التقديم والرجوع", 16, Color.WHITE));
+        TextView sub = label("الزرار ⏪ ⏩ والدبل تاب بيتحركوا القديمة دي.", 12, Color.parseColor("#8A90A0"));
+        sub.setPadding(0, Util.dp(this, 3), 0, Util.dp(this, 8));
+        c.addView(sub);
+        int cur = Prefs.integer(this, "seek_step", 5);
+        final java.util.ArrayList<Integer> vals = new java.util.ArrayList<>();
+        for (int v : SEEK_SECONDS) if (v != 20 || cur == 20) vals.add(v);
+        final TextView[] chips = new TextView[vals.size()];
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < vals.size(); i++) {
+            final int secs = vals.get(i);
+            TextView chip = label(secs + " ثواني", 14, Color.WHITE);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(Util.dp(this, 10), Util.dp(this, 12), Util.dp(this, 10), Util.dp(this, 12));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMarginEnd(Util.dp(this, 6));
+            chip.setOnClickListener(v -> {
+                sp.edit().putInt("seek_step", secs).apply();
+                for (int k = 0; k < vals.size(); k++) paintChip(chips[k], vals.get(k) == secs);
+            });
+            chips[i] = chip;
+            row.addView(chip, lp);
+        }
+        for (int k = 0; k < vals.size(); k++) paintChip(chips[k], vals.get(k) == cur);
+        c.addView(row);
+    }
+
+    private void paintChip(TextView chip, boolean on) {
+        chip.setBackground(Util.round(on ? Color.parseColor("#16A34A") : Color.parseColor("#262A33"), Util.dp(this, 12)));
+    }
+
+    /** v1.40: one row that asks GitHub and says plainly what came back. */
+    private void updateRow() {
+        LinearLayout c = card();
+        c.addView(label("تحديث البرنامج", 16, Color.WHITE));
+        final TextView state = label("النسخة اللي عندك: " + versionName(), 12, Color.parseColor("#8A90A0"));
+        state.setPadding(0, Util.dp(this, 3), 0, Util.dp(this, 8));
+        c.addView(state);
+        TextView btn = label("ابحث عن تحديث", 15, Color.WHITE);
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(Util.dp(this, 12), Util.dp(this, 12), Util.dp(this, 12), Util.dp(this, 12));
+        btn.setBackground(Util.round(Color.parseColor("#1E3A5F"), Util.dp(this, 12)));
+        btn.setOnClickListener(v -> {
+            state.setText("بيدوّر…");
+            Updater.check(this, r -> {
+                if (r == null) {
+                    state.setText("مفيش نسخة أحدث على جيت هاب دلوقتي، أو مش قادر أوصل. النسخة اللي عندك " + versionName() + ".");
+                    return;
+                }
+                state.setText("فيه نسخة أحدث: " + r.name + " (" + r.versionCode + ")");
+                new AlertDialog.Builder(this)
+                        .setTitle("أنزّل " + r.name + "؟")
+                        .setMessage("هينزل ملف التطبيق، وبعدها النظام هيسألك تأكّد التثبيت.\n\nإعداداتك وفيديوهاتك مش هتتأثر.")
+                        .setPositiveButton("نزّل", (d, w) -> {
+                            state.setText("بنزّل… سيبه شغال لحد ما يخلص");
+                            Updater.downloadAndInstall(this, r, res -> {
+                                if (res != null) state.setText("نزل. كمل التثبيت من الشاشة اللي فتحت.");
+                            });
+                        })
+                        .setNegativeButton("بعدين", null).show();
+            });
+        });
+        c.addView(btn);
+    }
+
     private void choice(String title, String key, int def, String... opts) {
         LinearLayout c = card();
         c.addView(label(title, 16, Color.WHITE));
@@ -337,12 +434,123 @@ public class SettingsActivity extends Activity {
         col.addView(t, lp);
     }
 
+    /** v1.34: one button that explains itself, then lets the system pick the destination. */
+    private void fullCopyBtn() {
+        TextView t = label("احفظ نسخة كاملة (التطبيق + الإعدادات + مواضع الوقوف)", 15, Color.WHITE);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Util.dp(this, 14), Util.dp(this, 14), Util.dp(this, 14), Util.dp(this, 14));
+        t.setBackground(Util.round(Color.parseColor("#6D28D9"), Util.dp(this, 14)));
+        t.setOnClickListener(v -> {
+            new AlertDialog.Builder(this)
+                    .setTitle("إيه اللي يتصدّر مع الإعدادات؟")
+                    .setMessage("ملف واحد فيه التطبيق نفسه، والإعدادات اللي مسموح تسافر، والأماكن اللي وقفت عندها في كل فيديو.\n\n"
+                            + "انت اللي بتختار مكان حفظه. مفيهوش أي كلمة سر ولا مفتاح ولا مسار ملف ولا أسماء فيديوهات.")
+                    .setPositiveButton("اختار المكان", (d, w) -> {
+                        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                        i.addCategory(Intent.CATEGORY_OPENABLE);
+                        i.setType("application/zip");
+                        i.putExtra(Intent.EXTRA_TITLE, "video-player-backup.zip");
+                        try {
+                            startActivityForResult(i, FullExport.REQUEST_CREATE);
+                        } catch (Throwable e) {
+                            Toast.makeText(this, "مفيش تطبيق بيقدر يختار مكان الحفظ", Toast.LENGTH_LONG).show();
+                        }
+                    })
+                    .setNegativeButton("إلغاء", null)
+                    .show();
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Util.dp(this, 10);
+        col.addView(t, lp);
+    }
+
+    private void doFullExport(final Uri target) {
+        final String version = versionName();
+        Toast.makeText(this, "بجهّز الملف…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            File tmp = new File(getCacheDir(), "full-export.zip");
+            FullExport.Result r = null;
+            String err = null;
+            try {
+                File apkFile = new File(getApplicationInfo().sourceDir);
+                if (!apkFile.exists() || apkFile.length() < 1024 * 1024)
+                    throw new IllegalStateException("apk-missing");
+                byte[] apk = readAll(apkFile, 60 * 1024 * 1024);
+                if (apk.length != apkFile.length()) throw new IllegalStateException("apk-truncated");
+                r = FullExport.build(tmp, sp.getAll(), apk, version);
+                try (java.io.InputStream in = new java.io.FileInputStream(tmp);
+                     java.io.OutputStream os = getContentResolver().openOutputStream(target)) {
+                    if (os == null) throw new java.io.IOException("no stream");
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    os.flush();
+                }
+            } catch (Throwable t) {
+                err = t.getClass().getSimpleName();
+            } finally {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+            final FullExport.Result res = r;
+            final String e = err;
+            runOnUiThread(() -> {
+                if (res == null) {
+                    Diag.crumb(SettingsActivity.this, "op=export result=fail " + e);
+                    boolean apkProblem = "apk-missing".equals(e) || "apk-truncated".equals(e)
+                            || "IllegalStateException".equals(e);
+                    new AlertDialog.Builder(SettingsActivity.this).setTitle("التصدير ما كملش")
+                            .setMessage(apkProblem
+                                    ? "مقدرتش أقرا ملف التطبيق نفسه، ومش هعمل نسخة ناقصة من غيره. جرّب تاني، ولو نفس الحكاية ابعت تقرير حالة."
+                                    : "مقدرتش أبني الملف. جرّب مكان تاني، ولو نفس الحكاية ابعت تقرير حالة.")
+                            .setPositiveButton("تمام", null).show();
+                    return;
+                }
+                Diag.crumb(SettingsActivity.this, "op=export applied=" + res.counts.applied
+                        + " refused=" + res.counts.refused() + " positions=" + res.positions
+                        + " apk=" + res.apkIncluded + " result=ok");
+                StringBuilder m = new StringBuilder("الملف فيه: ");
+                m.append(res.apkIncluded ? "التطبيق نفسه، " : "");
+                m.append(res.counts.applied).append(" إعداد، ").append(res.positions).append(" موضع وقوف.");
+                if (res.counts.refused() > 0)
+                    m.append("\nواتجاهل ").append(res.counts.refused()).append(" حقل خاص مش بيتنقل.");
+                m.append("\n\nالملف غير مشفّر. احفظه في مكان آمن.");
+                new AlertDialog.Builder(SettingsActivity.this).setTitle("اتحفظ الملف").setMessage(m.toString())
+                        .setPositiveButton("تمام", null).show();
+            });
+        }).start();
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "?";
+        }
+    }
+
+    private static byte[] readAll(File f, int cap) throws Exception {
+        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+        try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bo.write(buf, 0, n);
+                if (bo.size() > cap) throw new java.io.IOException("too big");
+            }
+        }
+        return bo.toByteArray();
+    }
+
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         Uri u = data.getData();
         try {
-            if (req == 91) {
+            if (req == FullExport.REQUEST_CREATE) {
+                doFullExport(u);
+                return;
+            } else if (req == 91) {
                 // v1.32: an explicit allow-list, so credentials in the same store never leave the app
                 org.json.JSONObject o = SettingsBackup.export(this);
                 try (java.io.OutputStream os = getContentResolver().openOutputStream(u)) {

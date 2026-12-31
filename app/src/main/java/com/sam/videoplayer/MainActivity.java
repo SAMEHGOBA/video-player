@@ -149,6 +149,34 @@ public class MainActivity extends Activity {
         header.addView(gear, gp);
         root.addView(header);
 
+        // v1.36: the update card. Invisible until the release body says there is a newer versionCode.
+        updateCard = new LinearLayout(this);
+        updateCard.setOrientation(LinearLayout.VERTICAL);
+        updateCard.setBackground(Util.round(Color.parseColor("#1E3A5F"), Util.dp(this, 16)));
+        updateCard.setPadding(Util.dp(this, 14), Util.dp(this, 12), Util.dp(this, 14), Util.dp(this, 12));
+        updateCard.setVisibility(View.GONE);
+        updateTitle = new TextView(this);
+        updateTitle.setTextColor(Color.WHITE);
+        updateTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        updateCard.addView(updateTitle);
+        updateSub = new TextView(this);
+        updateSub.setTextColor(Color.parseColor("#B9BEC9"));
+        updateSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        updateSub.setPadding(0, Util.dp(this, 4), 0, Util.dp(this, 8));
+        updateCard.addView(updateSub);
+        TextView updateBtn = new TextView(this);
+        updateBtn.setText("نزّل التحديث");
+        updateBtn.setTextColor(Color.WHITE);
+        updateBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        updateBtn.setGravity(Gravity.CENTER);
+        updateBtn.setPadding(Util.dp(this, 12), Util.dp(this, 10), Util.dp(this, 12), Util.dp(this, 10));
+        updateBtn.setBackground(Util.round(Util.TEAL, Util.dp(this, 12)));
+        updateBtn.setOnClickListener(v -> askUpdate());
+        updateCard.addView(updateBtn);
+        LinearLayout.LayoutParams uclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        uclp.setMargins(Util.dp(this, 16), 0, Util.dp(this, 16), Util.dp(this, 6));
+        root.addView(updateCard, uclp);
+
         // search
         EditText search = new EditText(this);
         search.setHint("ابحث عن فيديو");
@@ -180,22 +208,10 @@ public class MainActivity extends Activity {
         // v1.15: long-press a video to select it; then tap more, and use the Move bar
         list.setOnItemLongClickListener((p, v, pos, id) -> {
             Row r = rows.get(pos);
-            // v1.18: long-press a folder to hide it (and its subfolders) from the library
-            if (r.folder) {
-                if (FAVDIR.equals(r.dir)) return false;
-                Ui.dialog(this)
-                        .setTitle("استبعاد «" + r.title + "» من المعرض؟")
-                        .setMessage("الفيديوهات اللي فيه (وفي أي مجلد جواه) مش هتظهر في التطبيق. الملفات نفسها هتفضل على التليفون، وتقدر ترجّع المجلد في أي وقت من الإعدادات ← المجلدات المستبعدة.")
-                        .setPositiveButton("استبعاد", (d, w) -> {
-                            java.util.Set<String> ex = exclSet();
-                            ex.add(r.dir);
-                            Prefs.sp(this).edit().putStringSet("excluded_dirs", ex).apply();
-                            Toast.makeText(this, "اتستبعد «" + r.title + "» - تقدر ترجّعه من الإعدادات", Toast.LENGTH_LONG).show();
-                            refresh();
-                        })
-                        .setNegativeButton("إلغاء", null).show();
-                return true;
-            }
+            // v1.39: a folder is never excluded from here any more. Sam asked for this by name: a
+            // press on a folder opens it, and nothing asks him about excluding anything. Excluding
+            // lives in Settings -> المجلدات المستبعدة, where he adds and removes by hand.
+            if (r.folder) return false;
             if (r.v == null) return false;
             selecting = true;
             selectedIds.add(r.v.id);
@@ -280,6 +296,7 @@ public class MainActivity extends Activity {
 
         Diag.crumb(this, "main.onCreate.content");
         checkCrashReport();
+        checkUpdate();
         ensurePermission();
         } catch (Throwable t) {
             Diag.crumb(this, "main.onCreate.failed");
@@ -374,32 +391,72 @@ public class MainActivity extends Activity {
         }
     }
 
+    private LinearLayout updateCard;
+    private TextView updateTitle, updateSub;
+    private Updater.Release updateRelease;
+
+    /** v1.36: ask GitHub once per launch. Silence on any failure — never a made-up update. */
+    private void checkUpdate() {
+        try {
+            Updater.check(this, r -> {
+                if (r == null || isFinishing() || updateCard == null) return;
+                updateRelease = r;
+                updateTitle.setText("فيه تحديث جديد — " + r.name);
+                updateSub.setText("النسخة اللي عندك " + Updater.installedCode(this) + "، والجديدة " + r.versionCode);
+                updateCard.setVisibility(View.VISIBLE);
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void askUpdate() {
+        if (updateRelease == null) return;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("أنزّل التحديث؟")
+                .setMessage("هينزل ملف التطبيق الجديد، وبعدها النظام هيسألك تأكّد التثبيت.\n\nإعداداتك وفيديوهاتك مش هتتأثر.")
+                .setPositiveButton("نزّل", (d, w) -> {
+                    updateSub.setText("بنزّل… سيبه شغال لحد ما يخلص");
+                    Updater.downloadAndInstall(this, updateRelease, res -> {
+                        if (res != null) updateSub.setText("التحديث نزل. كمل التثبيت من الشاشة اللي فتحت.");
+                    });
+                })
+                .setNegativeButton("بعدين", null)
+                .show();
+    }
+
+    android.widget.AbsListView testList() { return list; } // v1.39
+
     private void load() {
         pool.execute(() -> {
             List<Vid> out = new ArrayList<>();
             String[] proj = {MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME,
                     MediaStore.Video.Media.SIZE, MediaStore.Video.Media.DURATION, MediaStore.Video.Media.DATA,
                     MediaStore.Video.Media.DATE_ADDED};
-            try (Cursor c = getContentResolver().query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, proj, null, null,
-                    MediaStore.Video.Media.DATE_ADDED + " DESC")) {
-                while (c != null && c.moveToNext()) {
-                    Vid v = new Vid();
-                    v.id = c.getLong(0);
-                    v.name = c.getString(1);
-                    v.size = c.getLong(2);
-                    v.duration = c.getLong(3);
-                    v.path = c.getString(4);
-                    v.added = c.getLong(5);
-                    v.uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, v.id);
-                    if (v.path != null) {
-                        File p = new File(v.path).getParentFile();
-                        v.folder = p != null ? p.getName() : "";
-                    } else v.folder = "";
-                    out.add(v);
+            // v1.35: every storage volume, not just the primary one. Before this a video on a memory
+            // card was simply missing from the list, with nothing on screen saying why.
+            for (Uri volume : videoVolumes()) {
+                try (Cursor c = getContentResolver().query(volume, proj, null, null,
+                        MediaStore.Video.Media.DATE_ADDED + " DESC")) {
+                    while (c != null && c.moveToNext()) {
+                        Vid v = new Vid();
+                        v.id = c.getLong(0);
+                        v.name = c.getString(1);
+                        v.size = c.getLong(2);
+                        v.duration = c.getLong(3);
+                        v.path = c.getString(4);
+                        v.added = c.getLong(5);
+                        v.uri = ContentUris.withAppendedId(volume, v.id);
+                        if (v.path != null) {
+                            File p = new File(v.path).getParentFile();
+                            v.folder = p != null ? p.getName() : "";
+                        } else v.folder = "";
+                        out.add(v);
+                    }
+                } catch (Exception e) {
+                    Diag.crumb(this, "main.load.volume.fail");
                 }
-            } catch (Exception e) {
-                // ignore
             }
+            java.util.Collections.sort(out, (x, y) -> Long.compare(y.added, x.added));
             ui.post(() -> {
                 all.clear();
                 all.addAll(out);
@@ -407,6 +464,24 @@ public class MainActivity extends Activity {
                 filter("");
             });
         });
+    }
+
+    /**
+     * v1.35: one URI per mounted storage volume. MediaStore's "external" is an aggregate on API 29+,
+     * but asking each volume by name is explicit and also covers a card the aggregate misses.
+     */
+    java.util.List<Uri> videoVolumes() {
+        java.util.List<Uri> uris = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                for (String vol : MediaStore.getExternalVolumeNames(this)) {
+                    uris.add(MediaStore.Video.Media.getContentUri(vol));
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (uris.isEmpty()) uris.add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
+        return uris;
     }
 
     private String lastQuery = "";

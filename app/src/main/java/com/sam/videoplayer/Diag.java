@@ -132,6 +132,52 @@ public class Diag {
         }
     }
 
+    /** v1.33: the newest {@code max} lines of a log file, redacted. Empty when the file is missing or unreadable. */
+    static java.util.List<String> tail(File f, int max) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (f == null || max <= 0 || !f.exists() || f.length() == 0) return out;
+        java.util.ArrayDeque<String> ring = new java.util.ArrayDeque<>();
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(f))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                ring.addLast(redact(line));
+                if (ring.size() > max) ring.removeFirst();
+            }
+        } catch (Throwable t) {
+            return out;
+        }
+        out.addAll(ring);
+        return out;
+    }
+
+    /** v1.33: one titled section of a log in the report, or a plain "(none recorded)" line. */
+    static void section(PrintWriter pw, File dir, String name, String title, int max) {
+        java.util.List<String> lines = tail(new File(dir, name), max);
+        pw.println(title);
+        if (lines.isEmpty()) pw.println("(none recorded)");
+        else for (String l : lines) pw.println(l);
+    }
+
+    /** v1.33: wipe every diagnostic log and the report file. Settings, favourites and videos are untouched. */
+    public static synchronized void clearLogs(Context c) {
+        String[] names = {"crumbs.log", "failures.log", "sessions.log", "crash.log", "diag.txt"};
+        for (String n : names) {
+            try {
+                File f = new File(c.getFilesDir(), n);
+                if (f.exists()) {
+                    java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "rw");
+                    raf.setLength(0);
+                    raf.close();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            c.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().remove("diag_banner_at").commit();
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static File write(Context c) {
         try {
             File f = new File(c.getFilesDir(), "diag.txt");
@@ -175,6 +221,10 @@ public class Diag {
             } else {
                 pw.println("--- no crash report recorded ---");
             }
+            // v1.33: the failed-file and session lines are the most useful part of the report,
+            // so they go into the file itself and not only the on-screen preview.
+            section(pw, c.getFilesDir(), "failures.log", "--- failed files ---", 20);
+            section(pw, c.getFilesDir(), "sessions.log", "--- sessions ---", 20);
             File crumbs = new File(c.getFilesDir(), "crumbs.log");
             if (crumbs.exists() && crumbs.length() > 0) {
                 pw.println("--- breadcrumbs (screen progress markers) ---");

@@ -56,6 +56,36 @@ public class FolderPicker {
         return out;
     }
 
+    /**
+     * v1.35: every storage volume the phone has, primary first. Before this the picker was rooted at
+     * the primary storage only, so a video on a memory card could not even be found by hand.
+     */
+    public static java.util.List<File> roots(Context c) {
+        java.util.List<File> out = new java.util.ArrayList<>();
+        File primary = Environment.getExternalStorageDirectory();
+        if (primary != null) out.add(primary);
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.os.storage.StorageManager sm =
+                        (android.os.storage.StorageManager) c.getSystemService(Context.STORAGE_SERVICE);
+                if (sm != null) for (android.os.storage.StorageVolume v : sm.getStorageVolumes()) {
+                    File d = v.getDirectory();
+                    if (d != null && !out.contains(d)) out.add(d);
+                }
+            } else {
+                for (File d : c.getExternalFilesDirs(null)) {
+                    if (d == null) continue;
+                    File up = d;
+                    for (int i = 0; i < 4 && up != null && !"Android".equals(up.getName()); i++) up = up.getParentFile();
+                    if (up != null) up = up.getParentFile();
+                    if (up != null && !out.contains(up)) out.add(up);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
     public static boolean hasAllFiles() {
         return Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager();
     }
@@ -73,6 +103,10 @@ public class FolderPicker {
 
     public static void show(final Activity a, final String title, final Pick cb) {
         final File root = Environment.getExternalStorageDirectory();
+        final java.util.List<File> allRoots = roots(a);
+        final java.util.Map<File, String> labels = new java.util.HashMap<>();
+        for (int i = 1; i < allRoots.size(); i++)
+            labels.put(allRoots.get(i), "كارت الميموري (" + allRoots.get(i).getName() + ")");
         final Dialog d = new Dialog(a);
         final ArrayList<File> rows = new ArrayList<>();
         final File[] current = {root};
@@ -246,7 +280,7 @@ public class FolderPicker {
                     row.setTag(name);
                 }
                 File f = rows.get(i);
-                String n = f.getName();
+                String n = labels.containsKey(f) ? labels.get(f) : f.getName();
                 name.setText(n.isEmpty() ? f.getAbsolutePath() : n);
                 return row;
             }
@@ -294,6 +328,13 @@ public class FolderPicker {
             @Override
             public void run() {
                 rows.clear();
+                boolean atPrimary = current[0].getAbsolutePath().equals(root.getAbsolutePath());
+                if (atPrimary) {
+                    for (int i = 1; i < allRoots.size(); i++) {
+                        File r = allRoots.get(i);
+                        if (r != null && r.exists()) rows.add(r);
+                    }
+                }
                 rows.addAll(visibleSorted(current[0].listFiles(), Prefs.bool(a, "picker_show_hidden", false)));
                 ad.notifyDataSetChanged();
                 String disp = current[0].getAbsolutePath();

@@ -1,21 +1,27 @@
 package com.sam.videoplayer;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
+import java.util.List;
 
 /**
  * v1.11: directly launchable diagnostics route (own launcher icon "VP Diagnostics").
  * Works even when the main library is empty/black and Settings cannot open.
  * v1.13: fully guarded so it survives whatever breaks the main UI, and shows the
  * last recorded crash on screen (redacted) so a photo of it helps even if sharing fails.
+ * v1.33: the preview shows the failed-file and session lines even when nothing crashed,
+ * and a «امسح السجل» button wipes every log after a confirmation.
  */
 public class DiagActivity extends Activity {
     private boolean shared = false;
@@ -49,7 +55,7 @@ public class DiagActivity extends Activity {
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setBackgroundColor(Util.BG);
         root.setPadding(Util.dp(this, 28), Util.dp(this, 40), Util.dp(this, 28), Util.dp(this, 40));
-        root.setLayoutDirection(android.view.View.LAYOUT_DIRECTION_RTL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
 
         TextView t = new TextView(this);
         t.setText("تقرير حالة المشغل");
@@ -60,7 +66,10 @@ public class DiagActivity extends Activity {
         root.addView(t);
 
         TextView d = new TextView(this);
-        d.setText("دوس الزرار تحت وابعت الملف اللي هيظهر للمطوّر.\n\nالتقرير فيه معلومات فنية بس: نسخة البرنامج والنظام، حالة إذن الوصول للفيديوهات، عدد الفيديوهات اللي النظام شايفها، وأنواع الإعدادات. مفيهوش أسماء ملفات أو مسارات أو أي بيانات شخصية.");
+        d.setText("دوس الزرار تحت وابعت الملف اللي هيظهر للمطوّر.\n\n"
+                + "التقرير فيه معلومات فنية بس: نسخة البرنامج والنظام، حالة إذن الوصول للفيديوهات، "
+                + "عدد الفيديوهات اللي النظام شايفها، أنواع الإعدادات، وآخر فيديوهات وقفت وسبب الوقوف. "
+                + "مفيهوش أسماء ملفات ولا مسارات ولا أي بيانات شخصية.");
         d.setTextColor(Color.parseColor("#B9BEC9"));
         d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         d.setGravity(Gravity.CENTER);
@@ -77,51 +86,29 @@ public class DiagActivity extends Activity {
         btn.setOnClickListener(v -> { shared = true; Diag.share(this); });
         root.addView(btn);
 
-        // v1.13: on-screen preview of the last recorded crash (redacted, no paths/URIs)
-        try {
-            File f = new File(getFilesDir(), "crash.log");
-            if (f.exists() && f.length() > 0) {
-                StringBuilder sb = new StringBuilder();
-                // v1.31: the last failed files, extension/engine/codec/error only
-                try {
-                    java.io.File ff = new java.io.File(getFilesDir(), "failures.log");
-                    if (ff.exists()) {
-                        sb.append("--- failed files ---\n");
-                        java.io.BufferedReader fr = new java.io.BufferedReader(new java.io.FileReader(ff));
-                        String fl;
-                        int fn = 0;
-                        while ((fl = fr.readLine()) != null) {
-                            if (fn++ >= 6) break;
-                            sb.append(fl).append('\n');
-                        }
-                        fr.close();
-                    }
-                } catch (Throwable ignored) {
-                }
-                // v1.31: how the last playback sessions ended
-                try {
-                    java.io.File sf = new java.io.File(getFilesDir(), "sessions.log");
-                    if (sf.exists()) {
-                        sb.append("--- sessions ---\n");
-                        java.io.BufferedReader sr = new java.io.BufferedReader(new java.io.FileReader(sf));
-                        String sl;
-                        int sn = 0;
-                        while ((sl = sr.readLine()) != null) {
-                            if (sn++ >= 6) break;
-                            sb.append(sl).append('\n');
-                        }
-                        sr.close();
-                    }
-                } catch (Throwable ignored) {
-                }
-                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(f));
-                String line;
-                int n = 0;
-                while ((line = br.readLine()) != null && n < 12) { sb.append(Diag.redact(line)).append('\n'); n++; }
-                br.close();
+        // v1.33: wipe every diagnostic log, after one confirmation so a crash report is not lost by a stray tap
+        TextView clr = new TextView(this);
+        clr.setText("🧹 امسح السجل");
+        clr.setTextColor(Color.parseColor("#E6E9EF"));
+        clr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        clr.setGravity(Gravity.CENTER);
+        clr.setPadding(Util.dp(this, 20), Util.dp(this, 12), Util.dp(this, 20), Util.dp(this, 12));
+        clr.setBackground(Util.round(Color.parseColor("#22FFFFFF"), Util.dp(this, 14)));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+        clp.topMargin = Util.dp(this, 12);
+        clr.setOnClickListener(v -> confirmClear());
+        root.addView(clr, clp);
 
+        // v1.13/v1.31/v1.33: on-screen preview of the recorded logs (redacted, no paths/URIs)
+        try {
+            StringBuilder sb = new StringBuilder();
+            appendSection(sb, "failures.log", "--- failed files ---", 6);
+            appendSection(sb, "sessions.log", "--- sessions ---", 6);
+            appendSection(sb, "crash.log", "--- last crash ---", 12);
+            appendSection(sb, "crumbs.log", "--- breadcrumbs ---", 12);
+            if (sb.length() > 0) {
                 TextView ct = new TextView(this);
-                ct.setText("آخر خطأ متسجّل (ممكن تصوّره للمطوّر):");
+                ct.setText("آخر السجلات (ممكن تصوّرها للمطوّر):");
                 ct.setTextColor(Color.parseColor("#B9BEC9"));
                 ct.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
                 ct.setGravity(Gravity.CENTER);
@@ -133,7 +120,7 @@ public class DiagActivity extends Activity {
                 cv.setTextColor(Color.parseColor("#8A90A0"));
                 cv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
                 cv.setTypeface(android.graphics.Typeface.MONOSPACE);
-                cv.setLayoutDirection(android.view.View.LAYOUT_DIRECTION_LTR);
+                cv.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
                 cv.setPadding(Util.dp(this, 10), Util.dp(this, 10), Util.dp(this, 10), Util.dp(this, 10));
                 cv.setBackground(Util.round(Color.parseColor("#22FFFFFF"), Util.dp(this, 10)));
                 ScrollView sv = new ScrollView(this);
@@ -143,6 +130,37 @@ public class DiagActivity extends Activity {
         } catch (Throwable ignored) {}
 
         setContentView(root);
+    }
+
+    /** v1.33: appends the newest {@code max} redacted lines of one log file, if it has any. */
+    private void appendSection(StringBuilder sb, String name, String title, int max) {
+        List<String> lines = Diag.tail(new File(getFilesDir(), name), max);
+        if (lines.isEmpty()) return;
+        sb.append(title).append('\n');
+        for (String l : lines) sb.append(l).append('\n');
+    }
+
+    private void confirmClear() {
+        try {
+            new AlertDialog.Builder(this)
+                    .setTitle("امسح السجل؟")
+                    .setMessage("هيمسح تقرير آخر كراش وكل السجلات اللي على الشاشة دي. إعداداتك وفيديوهاتك مش هتتأثر.")
+                    .setPositiveButton("امسح", (dg, w) -> {
+                        Diag.clearLogs(this);
+                        Toast.makeText(this, "اتمسح السجل", Toast.LENGTH_SHORT).show();
+                        try {
+                            buildUi();
+                        } catch (Throwable t) {
+                            Diag.logCrash(this, t);
+                        }
+                    })
+                    .setNegativeButton("إلغاء", null)
+                    .show();
+        } catch (Throwable t) {
+            Diag.clearLogs(this);
+            Toast.makeText(this, "اتمسح السجل", Toast.LENGTH_SHORT).show();
+            try { buildUi(); } catch (Throwable ignored) {}
+        }
     }
 
     @Override
